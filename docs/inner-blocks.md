@@ -105,8 +105,12 @@ This requires ACF Pro's native context permission helper (ACF 6.7.2+) and flexib
 content layout renderer. Earlier versions, public forms, and edit contexts the
 current user cannot access retain eager controls. Requests verify
 the field nonce, edit permission for the current object, and the selected layout.
-Field definitions remain available for ACF's block editor integrations. There is
-no persistent template cache.
+By default ACF still gets the complete field definitions. A request that
+renders a single saved block form can filter
+`cloakwp/acf/inner_blocks/form_layouts` to return the list of layout names
+used by that field. ACF gets controls for those rows and menu entries for all
+layouts. Return `null` when the saved rows are unknown. This optimization only
+applies when the editor can load templates on demand.
 
 Use `InnerBlocks::make('Blocks')->lazyTemplates(false)` for integrations that
 inspect all clone controls upfront or require `field.add()` to return a row

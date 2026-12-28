@@ -86,6 +86,41 @@ $same(0, $template->query('//input[@value="Saved title"]')->length, 'Template co
 $same(true, $template->query('//input[contains(@name, "[acfcloneindex]")]')->length > 0, 'Native clone names missing');
 $same(true, $template->query('//div[contains(concat(" ", @class, " "), " acf-field-repeater ")]')->length > 0, 'Nested controls missing');
 
+// A deferred block form can keep the whole menu without exporting all its children.
+BlockRegistry::getInstance()->addBlock(new class extends Block {
+    public function __construct() {}
+    public function getFieldGroupSettings(): array
+    {
+        return ['name' => 'acf/unused-test', 'key' => 'block_unused_test',
+            'title' => 'Unused test', 'fields' => [Text::make('Other', 'other')]];
+    }
+});
+$choices = ['acf/template-test', 'acf/unused-test'];
+$forms = register_extended_field_group([
+    'title' => 'Forms', 'key' => 'template_forms',
+    'location' => [Location::where('post_type', 'page')],
+    'fields' => [
+        InnerBlocks::make('Deferred', 'deferred')->include($choices),
+        InnerBlocks::make('Full', 'full')->include($choices)->lazyTemplates(false),
+    ],
+]);
+$used = static fn() => ['acf/template-test'];
+add_filter('cloakwp/acf/inner_blocks/form_layouts', $used);
+try {
+    $deferred = acf_get_field($forms['fields'][0]['key']);
+    $full = acf_get_field($forms['fields'][1]['key']);
+    $same($choices, array_column($deferred['layouts'], 'name'), 'Missing menu choices');
+    $same(true, !empty($deferred['layouts'][0]['sub_fields']), 'Saved row controls missing');
+    $same([], $deferred['layouts'][1]['sub_fields'], 'Unused layout still imported controls');
+    $same(true, !empty($full['layouts'][1]['sub_fields']), 'Eager field lost its controls');
+} finally {
+    remove_filter('cloakwp/acf/inner_blocks/form_layouts', $used);
+}
+acf_get_store('fields')->remove($deferred['key']);
+$reloaded = acf_get_field($deferred['key']);
+$same(true, !empty($reloaded['layouts'][1]['sub_fields']), 'Deferred layout prevented a full import');
+$same($deferred['layouts'][1]['key'], $reloaded['layouts'][1]['key'], 'Template key changed');
+
 $eagerField = $field;
 $eagerField['cloakwp_lazy_templates'] = false;
 $eager = $parse($render($eagerField));
