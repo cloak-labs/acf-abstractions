@@ -445,3 +445,27 @@
     }
   }
 }
+
+/* A saved row stays operable by keyboard while its fields are deferred. */
+.acf-repeater .acf-row.-collapsed > .acf-fields > .cloakwp-row-label {
+  display: block !important;
+  width: 100%;
+  padding: 12px 8px;
+  border: 0;
+  background: none;
+  color: var(--wp-admin-theme-color, #2271b1);
+  font: inherit;
+  font-weight: 500;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.acf-row .cloakwp-row-label:hover {
+  text-decoration: underline;
+}
+
+.acf-row[aria-busy="true"] .cloakwp-row-label {
+  cursor: progress;
+  opacity: 0.65;
+}

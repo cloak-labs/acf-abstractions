@@ -164,3 +164,54 @@ A site can call `BlockRegistry::getInstance()->deferCatalog($load)` with a
 callback that returns its eligible block builders in menu order. The first
 call to `getBlocks()` resolves the catalog for that site. Register the selected
 block normally so the editor can verify it before rendering its fields.
+
+## Collapsed repeater rows
+
+A saved block can show a list of titles and leave each row’s controls in PHP
+until the editor opens it. Set `cloakwp_row_labels` to the ordered list of
+field names to try for the summary. Use ACF’s flattened names for fields
+inside groups. In this example the title comes from the Bio group.
+
+```php
+use Extended\ACF\Fields\{Group, Repeater, Text};
+
+Repeater::make('Speakers')
+    ->layout('block')
+    ->withSettings(['cloakwp_row_labels' => ['bio_name', 'company']])
+    ->fields([
+        Group::make('Bio')->fields([Text::make('Name')]),
+        Text::make('Company'),
+    ]);
+```
+
+The setting starts saved rows collapsed. It also defers ACF’s empty template
+until the first Add. The editor keeps each opened row and the template for
+later use. It can sort and delete unopened rows. Duplicating an unopened row
+loads the source before asking ACF to copy it.
+
+Use this on top-level block or row repeaters containing single-value fields,
+links and groups. Leave the setting off to keep the existing display. ACF
+also keeps the full form for tables, pagination, repeaters with an existing
+collapse target, conditional repeaters, nested collections, incompatible
+values and missing saved references.
+
+### Using the helper outside Decoupled
+
+1. Verify the nonce, post permissions and saved block. Set up the block’s ACF
+   meta and prefix the fields as usual. Call `DeferredRows::fields($fields, $data)`
+   from the `CloakWP\ACF\Forms` namespace only when the editor supports the
+   row module. Render the returned fields with ACF.
+2. Import `DeferredRows::moduleUrl()` on selection. After ACF initializes the
+   form, call `mountRows(form, savedData, fetchRow)` before recording the
+   form’s initial values. The module builds hidden inputs from the saved block
+   in Gutenberg. They travel with the row until its own controls replace them.
+3. Have `fetchRow(key, id)` return a promise for an HTML table row. On the
+   server, repeat the authorization checks and call
+   `DeferredRows::row($fields, $data, $blockId, $key, $id)` with the original
+   prefixed fields. The ID identifies the original saved row even after a
+   sort. ACF uses `acfcloneindex` for the blank template. If the helper returns
+   `null`, fall back to ACF using the original snapshot.
+
+Run `tests/Integration/DeferredRowsWordPress.php` through
+`wp eval-file --use-include --url=<site>` to check the generated fields,
+template and invalid requests against ACF Pro.
