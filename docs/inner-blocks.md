@@ -122,3 +122,45 @@ Run `node --test tests/JavaScript/inner-blocks-layouts.test.cjs` for the loading
 lifecycle checks, and run `tests/Integration/LayoutTemplatesWordPress.php`
 through `wp eval-file --use-include --url=<site>` with ACF Pro active for native
 rendering and value compatibility checks.
+
+## Conditional groups in saved forms
+
+A saved block can offer multiple layouts through a single-choice button group,
+radio or select field. `ConditionalGroups::fields()` keeps ACF’s wrappers and
+conditions in place for inactive groups. It skips their values, control markup
+and nested block menus until the choice changes. It requires a saved
+name-to-key reference, a known choice and one equality rule on a sibling
+field. Complex rules, ambiguous values and multi-select fields keep ACF’s
+ordinary controls.
+
+The integration calls the same method for the initial form and for the
+groups ACF shows later. This example assumes the handler already verified
+the editor’s nonce, edit permission and the identity of the saved block.
+
+```php
+use CloakWP\ACF\Forms\ConditionalGroups;
+
+$fields = ConditionalGroups::fields(
+    $block['data'],
+    static fn() => array_values(acf_get_block_fields($block)),
+    $requestedGroupKeys,
+);
+```
+
+Pass an empty list on first selection. On a later request pass the keys of the
+wrappers that ACF revealed. An unknown, duplicate or active key returns an
+empty list. Fall back to ACF when the block changed. Keep the wrapper and
+insert the new controls into its input area so ACF keeps listening to the
+original field.
+
+The [Decoupled editor](https://github.com/cloak-labs/cloakwp-decoupled/pull/7)
+handles those requests, pauses saves during a switch and keeps edits in the
+mounted controls. It imports `ConditionalGroups::moduleUrl()` alongside the
+first form request. The module limits its widget changes to ACF 6.8 forms
+inside a `data-cloakwp-form` container. A conditional post picker starts
+Select2 when its controls become available.
+
+A site can call `BlockRegistry::getInstance()->deferCatalog($load)` with a
+callback that returns its eligible block builders in menu order. The first
+call to `getBlocks()` resolves the catalog for that site. Register the selected
+block normally so the editor can verify it before rendering its fields.

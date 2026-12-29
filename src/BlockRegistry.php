@@ -13,6 +13,15 @@ class BlockRegistry
   /** @var array<int, array<string, Block>> Catalogs are isolated by multisite blog. */
   protected array $blocks = [];
 
+  /** @var array<int, callable(): list<Block>> */
+  private array $catalogs = [];
+
+  /** Delay building the complete InnerBlocks menu until a field asks for it. */
+  public function deferCatalog(callable $load): void
+  {
+    $this->catalogs[$this->siteId()] = $load;
+  }
+
   private function __construct() {}
 
   /** Returns the BlockRegistry Singleton instance. */
@@ -39,7 +48,18 @@ class BlockRegistry
    */
   public function getBlocks(): array
   {
-    return array_values($this->blocks[$this->siteId()] ?? []);
+    $site = $this->siteId();
+    if (isset($this->catalogs[$site])) {
+      $load = $this->catalogs[$site];
+      unset($this->catalogs[$site]);
+      $catalog = [];
+      foreach ($load() as $block) {
+        $catalog[$block->parsedBlockJson['name']] = $block;
+      }
+      // Use the original menu order even if the selected block registered first.
+      $this->blocks[$site] = $catalog + ($this->blocks[$site] ?? []);
+    }
+    return array_values($this->blocks[$site] ?? []);
   }
 
   public function getBlock(string $name): ?Block
