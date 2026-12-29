@@ -6,7 +6,7 @@ declare(strict_types=1);
 
 use CloakWP\ACF\BlockRegistry;
 use CloakWP\ACF\Fields\InnerBlocks;
-use CloakWP\ACF\Forms\ConditionalGroups;
+use CloakWP\AcfPerformance\Forms\ConditionalGroups;
 use Extended\ACF\ConditionalLogic;
 use Extended\ACF\Fields\{ButtonGroup, Group, Repeater, Text};
 use Extended\ACF\Location;

@@ -125,49 +125,16 @@ rendering and value compatibility checks.
 
 ## Conditional groups in saved forms
 
-A saved block can offer multiple layouts through a single-choice button group,
-radio or select field. `ConditionalGroups::fields()` keeps ACF’s wrappers and
-conditions in place for inactive groups. It skips their values, control markup
-and nested block menus until the choice changes. It requires a saved
-name-to-key reference, a known choice and one equality rule on a sibling
-field. Complex rules, ambiguous values and multi-select fields keep ACF’s
-ordinary controls.
-
-The integration calls the same method for the initial form and for the
-groups ACF shows later. This example assumes the handler already verified
-the editor’s nonce, edit permission and the identity of the saved block.
-
-```php
-use CloakWP\ACF\Forms\ConditionalGroups;
-
-$fields = ConditionalGroups::fields(
-    $block['data'],
-    static fn() => array_values(acf_get_block_fields($block)),
-    $requestedGroupKeys,
-);
-```
-
-Pass an empty list on first selection. On a later request pass the keys of the
-wrappers that ACF revealed. An unknown, duplicate or active key returns an
-empty list. Fall back to ACF when the block changed. Keep the wrapper and
-insert the new controls into its input area so ACF keeps listening to the
-original field.
-
-The [Decoupled editor](https://github.com/cloak-labs/cloakwp-decoupled/pull/7)
-handles those requests, pauses saves during a switch and keeps edits in the
-mounted controls. It imports `ConditionalGroups::moduleUrl()` alongside the
-first form request. The module limits its widget changes to ACF 6.8 forms
-inside a `data-cloakwp-form` container. A conditional post picker starts
-Select2 when its controls become available.
-
-A site can call `BlockRegistry::getInstance()->deferCatalog($load)` with a
-callback that returns its eligible block builders in menu order. The first
-call to `getBlocks()` resolves the catalog for that site. Register the selected
-block normally so the editor can verify it before rendering its fields.
+[ACF Performance](https://github.com/cloak-labs/cloakwp-acf-performance) owns the
+optional editor optimizations for conditional groups, post pickers and repeater
+rows. When it detects an inactive group, its scoped
+`cloakwp/acf-performance/defer_field` filter tells InnerBlocks to skip building
+the layout catalog. Switching to that group loads the regular fields and catalog.
+Sites without the plugin keep the existing InnerBlocks behavior.
 
 ## Collapsed repeater rows
 
-A saved block can show a list of titles and leave each row’s controls in PHP
+With ACF Performance active, a saved block can show a list of titles and leave each row’s controls in PHP
 until the editor opens it. Set `cloakwp_row_labels` to the ordered list of
 field names to try for the summary. Use ACF’s flattened names for fields
 inside groups. In this example the title comes from the Bio group.
@@ -195,23 +162,7 @@ also keeps the full form for tables, pagination, repeaters with an existing
 collapse target, conditional repeaters, nested collections, incompatible
 values and missing saved references.
 
-### Using the helper outside Decoupled
-
-1. Verify the nonce, post permissions and saved block. Set up the block’s ACF
-   meta and prefix the fields as usual. Call `DeferredRows::fields($fields, $data)`
-   from the `CloakWP\ACF\Forms` namespace only when the editor supports the
-   row module. Render the returned fields with ACF.
-2. Import `DeferredRows::moduleUrl()` on selection. After ACF initializes the
-   form, call `mountRows(form, savedData, fetchRow)` before recording the
-   form’s initial values. The module builds hidden inputs from the saved block
-   in Gutenberg. They travel with the row until its own controls replace them.
-3. Have `fetchRow(key, id)` return a promise for an HTML table row. On the
-   server, repeat the authorization checks and call
-   `DeferredRows::row($fields, $data, $blockId, $key, $id)` with the original
-   prefixed fields. The ID identifies the original saved row even after a
-   sort. ACF uses `acfcloneindex` for the blank template. If the helper returns
-   `null`, fall back to ACF using the original snapshot.
-
-Run `tests/Integration/DeferredRowsWordPress.php` through
-`wp eval-file --use-include --url=<site>` to check the generated fields,
-template and invalid requests against ACF Pro.
+With both plugins installed, run the `ConditionalGroupsWordPress.php` and
+`DeferredRowsWordPress.php` checks in `tests/Integration` through
+`wp eval-file --use-include --url=<site>`. They cover the layout catalog,
+rendered wrappers, saved row values and clone controls.

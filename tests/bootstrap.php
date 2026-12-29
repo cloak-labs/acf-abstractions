@@ -45,10 +45,3 @@ if (!function_exists('wp_json_encode')) {
         return json_encode($data, $options, $depth);
     }
 }
-
-if (!function_exists('remove_filter')) {
-    function remove_filter($hook, $callback, $priority = 10): bool
-    {
-        return true;
-    }
-}

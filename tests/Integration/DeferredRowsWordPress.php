@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Run with WP-CLI and ACF Pro. All values live in the request's block meta.
 
-use CloakWP\ACF\Forms\DeferredRows;
+use CloakWP\AcfPerformance\Forms\DeferredRows;
 use Extended\ACF\Fields\{Group, Repeater, Text};
 use Extended\ACF\Location;
 

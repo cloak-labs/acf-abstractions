@@ -70,7 +70,9 @@ class InnerBlocks extends FlexibleContent
         if (!array_key_exists($key, self::$pendingLayouts[$site] ?? [])) {
             return $field;
         }
-        if (!apply_filters('cloakwp/acf/inner_blocks/load_layouts', true, $field)) {
+        if (!apply_filters('cloakwp/acf/inner_blocks/load_layouts', true, $field)
+            || apply_filters('cloakwp/acf-performance/defer_field', false, $field)
+        ) {
             $field['layouts'] = [];
             return $field;
         }
