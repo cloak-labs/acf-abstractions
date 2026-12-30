@@ -70,7 +70,9 @@ class InnerBlocks extends FlexibleContent
         if (!array_key_exists($key, self::$pendingLayouts[$site] ?? [])) {
             return $field;
         }
-        if (!apply_filters('cloakwp/acf/inner_blocks/load_layouts', true, $field)) {
+        if (!apply_filters('cloakwp/acf/inner_blocks/load_layouts', true, $field)
+            || apply_filters('cloakwp/acf-performance/defer_field', false, $field)
+        ) {
             $field['layouts'] = [];
             return $field;
         }
@@ -82,7 +84,8 @@ class InnerBlocks extends FlexibleContent
         }
         self::$buildingLayouts[$site][$key] = true;
         try {
-            $layouts = $build($required)['layouts'];
+            $controls = $required === null ? LayoutTemplates::formLayouts($field) : null;
+            $layouts = $build($required, $controls)['layouts'];
             $local = acf_get_local_field($key);
             $existing = array_column($local['layouts'] ?? [], null, 'name');
             $import = array_column($layouts, null, 'name');
@@ -94,7 +97,7 @@ class InnerBlocks extends FlexibleContent
             $field['layouts'] = self::selectLayouts(acf_get_local_field($key)['layouts'], $required);
             // Partial views must leave the builder available for other layouts and
             // ordinary ACF reads. Failed exports remain available for retry too.
-            if ($required === null) {
+            if ($required === null && $controls === null) {
                 self::$pendingLayouts[$site][$key] = null;
             }
         } finally {
@@ -130,14 +133,28 @@ class InnerBlocks extends FlexibleContent
         return $layouts;
     }
 
-    private function exportLayouts(?string $parentKey, array $layouts): array
+    private function exportLayouts(?string $parentKey, array $layouts, ?array $controls = null): array
     {
         $hadLayouts = array_key_exists('layouts', $this->settings);
         $previousLayouts = $this->settings['layouts'] ?? null;
         $this->settings['layouts'] = $layouts;
+        $deferred = [];
         try {
+            // Preserve the native menu and generated keys on the same builders.
+            // Only saved rows need controls before someone chooses Add block.
+            if ($controls !== null) {
+                foreach ($layouts as $index => $layout) {
+                    if (!in_array($layout->settings['name'], $controls, true)) {
+                        $deferred[$index] = $layout->settings['sub_fields'];
+                        $layout->fields([]);
+                    }
+                }
+            }
             return parent::toArray($parentKey);
         } finally {
+            foreach ($deferred as $index => $fields) {
+                $layouts[$index]->fields($fields);
+            }
             if ($hadLayouts) {
                 $this->settings['layouts'] = $previousLayouts;
             } else {
@@ -160,14 +177,17 @@ class InnerBlocks extends FlexibleContent
         }
         if ($lazy) {
             $builder = clone $this;
-            self::$pendingLayouts[get_current_blog_id()][$result['key']] = static function (?array $required = null) use ($builder, $parentKey): array {
+            self::$pendingLayouts[get_current_blog_id()][$result['key']] = static function (
+                ?array $required,
+                ?array $controls
+            ) use ($builder, $parentKey): array {
                 // Keep partially exported children on retry: Extended ACF records
                 // generated keys on each builder as it exports them.
                 static $layouts = null;
                 $layouts ??= $builder->getLayouts($parentKey);
                 $selected = $required === null ? $layouts : array_filter($layouts,
                     static fn(Layout $layout): bool => in_array($layout->settings['name'], $required, true));
-                return $builder->exportLayouts($parentKey, array_values($selected));
+                return $builder->exportLayouts($parentKey, array_values($selected), $controls);
             };
             self::registerLayoutLoader();
         } elseif ($localFields) {

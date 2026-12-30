@@ -105,8 +105,12 @@ This requires ACF Pro's native context permission helper (ACF 6.7.2+) and flexib
 content layout renderer. Earlier versions, public forms, and edit contexts the
 current user cannot access retain eager controls. Requests verify
 the field nonce, edit permission for the current object, and the selected layout.
-Field definitions remain available for ACF's block editor integrations. There is
-no persistent template cache.
+By default ACF still gets the complete field definitions. A request that
+renders a single saved block form can filter
+`cloakwp/acf/inner_blocks/form_layouts` to return the list of layout names
+used by that field. ACF gets controls for those rows and menu entries for all
+layouts. Return `null` when the saved rows are unknown. This optimization only
+applies when the editor can load templates on demand.
 
 Use `InnerBlocks::make('Blocks')->lazyTemplates(false)` for integrations that
 inspect all clone controls upfront or require `field.add()` to return a row
@@ -118,3 +122,47 @@ Run `node --test tests/JavaScript/inner-blocks-layouts.test.cjs` for the loading
 lifecycle checks, and run `tests/Integration/LayoutTemplatesWordPress.php`
 through `wp eval-file --use-include --url=<site>` with ACF Pro active for native
 rendering and value compatibility checks.
+
+## Conditional groups in saved forms
+
+[ACF Performance](https://github.com/cloak-labs/cloakwp-acf-performance) owns the
+optional editor optimizations for conditional groups, post pickers and repeater
+rows. When it detects an inactive group, its scoped
+`cloakwp/acf-performance/defer_field` filter tells InnerBlocks to skip building
+the layout catalog. Switching to that group loads the regular fields and catalog.
+Sites without the plugin keep the existing InnerBlocks behavior.
+
+## Collapsed repeater rows
+
+With ACF Performance active, a saved block can show a list of titles and leave each row’s controls in PHP
+until the editor opens it. Set `cloakwp_row_labels` to the ordered list of
+field names to try for the summary. Use ACF’s flattened names for fields
+inside groups. In this example the title comes from the Bio group.
+
+```php
+use Extended\ACF\Fields\{Group, Repeater, Text};
+
+Repeater::make('Speakers')
+    ->layout('block')
+    ->withSettings(['cloakwp_row_labels' => ['bio_name', 'company']])
+    ->fields([
+        Group::make('Bio')->fields([Text::make('Name')]),
+        Text::make('Company'),
+    ]);
+```
+
+The setting starts saved rows collapsed. It also defers ACF’s empty template
+until the first Add. The editor keeps each opened row and the template for
+later use. It can sort and delete unopened rows. Duplicating an unopened row
+loads the source before asking ACF to copy it.
+
+Use this on top-level block or row repeaters containing single-value fields,
+links and groups. Leave the setting off to keep the existing display. ACF
+also keeps the full form for tables, pagination, repeaters with an existing
+collapse target, conditional repeaters, nested collections, incompatible
+values and missing saved references.
+
+With both plugins installed, run the `ConditionalGroupsWordPress.php` and
+`DeferredRowsWordPress.php` checks in `tests/Integration` through
+`wp eval-file --use-include --url=<site>`. They cover the layout catalog,
+rendered wrappers, saved row values and clone controls.

@@ -62,6 +62,13 @@ final class LayoutTemplates
         return $attributes;
     }
 
+    /** @internal Keep every menu item while loading only the saved rows' controls. */
+    public static function formLayouts(array $field): ?array
+    {
+        $names = apply_filters('cloakwp/acf/inner_blocks/form_layouts', null, $field);
+        return is_array($names) && self::enabled($field) && self::canLoadTemplates() ? $names : null;
+    }
+
     private static function canLoadTemplates(): bool
     {
         // Public forms and unsupported edit contexts retain their eager controls.
