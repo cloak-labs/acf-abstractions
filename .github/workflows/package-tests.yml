@@ -1,0 +1,69 @@
+name: Package tests
+
+on:
+  pull_request:
+  push:
+    branches: [dev, main, master]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+      - run: composer validate --no-check-publish
+      - run: composer install --prefer-dist --no-progress --no-interaction --no-scripts --no-plugins
+      - run: php vendor/bin/phpunit --do-not-cache-result
+      - run: node --test tests/JavaScript/*.test.cjs
+
+  migrations:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_DATABASE: cloakwp_test
+          MARIADB_USER: fixture
+          MARIADB_PASSWORD: fixture
+          MARIADB_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mysqli
+          tools: composer:v2, wp-cli
+          coverage: none
+      - name: Exercise the standalone component on a disposable site and network
+        env:
+          CLOAKWP_TEST_SITE: disposable
+        run: |
+          set -euo pipefail
+          source_dir="$PWD"
+          site=$(mktemp -d)
+          cp -R src/Database "$site/engine"
+          composer --working-dir="$site/engine" install --no-dev --no-plugins --no-scripts --no-interaction --prefer-dist
+          mkdir "$site/wp"
+          cd "$site/wp"
+          wp core download --skip-content
+          wp config create --dbname=cloakwp_test --dbhost=127.0.0.1:3306 --dbuser=fixture --dbpass=fixture --skip-salts
+          wp core install --url=http://example.test --title=Fixture --admin_user=fixture --admin_email=fixture@example.test --admin_password=fixture --skip-email
+          mkdir -p wp-content/mu-plugins
+          echo "<?php require '$site/engine/vendor/autoload.php';" > wp-content/mu-plugins/engine.php
+          wp eval-file "$source_dir/tests/Integration/MigrationsWordPress.php" --use-include
+          wp core multisite-convert --title=Fixture --base=/
+          wp site create --slug=one --title=One --email=fixture@example.test
+          wp site create --slug=two --title=Two --email=fixture@example.test
+          wp eval-file "$source_dir/tests/Integration/NetworkMigrationsWordPress.php" --use-include

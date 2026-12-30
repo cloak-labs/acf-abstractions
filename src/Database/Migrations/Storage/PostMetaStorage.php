@@ -9,6 +9,18 @@ namespace CloakWP\ACF\Database\Migrations\Storage;
  */
 class PostMetaStorage extends AbstractStorageLocation
 {
+  /** @var array<int, true> */
+  private array $changedObjects = [];
+
+  public function invalidateCaches(): void
+  {
+    $group = $this->getStorageType();
+    foreach ($this->changedObjects as $id => $_) {
+      wp_cache_delete($id, $group);
+    }
+    $this->changedObjects = [];
+  }
+
   /**
    * The primary key column name
    * 
@@ -141,6 +153,9 @@ class PostMetaStorage extends AbstractStorageLocation
           continue;
         }
         ++$counts[$reference ? 'key' : 'value'];
+        if (!$this->isDryRun()) {
+          $this->changedObjects[(int) $row->owner_id] = true;
+        }
         $updates[$cursor] = ['meta_key' => $destination, 'meta_value' => $value];
       }
       if (!$this->isDryRun()) {

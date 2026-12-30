@@ -43,9 +43,12 @@ $failing = new class extends DatabaseMigrationHistory {
 };
 $result = (new Migrator(migrationHistory: $failing))->run($work);
 $check(!$result->isSuccess() && $read($ids[1], 'headline') === 'Second', 'History failure did not roll back.');
+$check(get_post_meta($ids[0], 'headline', true) === 'First', 'Fixture read failed.');
 $result = $migrator->run($work);
 $check($result->isSuccess(), $result->getMessage());
 $check($read($ids[0], 'heading') === 'FIRST' && $read($ids[1], 'heading') === 'SECOND', 'Values were merged.');
 $check($read($ids[0], '_heading') === 'field_new' && $read($ids[2], 'headline') === 'Unrelated', 'Reference mismatch.');
 $check(!$migrator->run($work)->isSuccess(), 'The same migration ran twice.');
+$check(get_post_meta($ids[0], 'heading', true) === 'FIRST', 'WordPress metadata cache retained the old field.');
+$check(get_post_meta($ids[0], 'headline', true) === '', 'The old field remained visible.');
 echo "Migration dry run, rollback, independent values and restart passed.\n";

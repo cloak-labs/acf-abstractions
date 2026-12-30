@@ -6,6 +6,7 @@ namespace CloakWP\ACF\Database\Migrations;
 
 use CloakWP\ACF\Database\Migrations\Traits\RegistersFieldMigrators;
 use CloakWP\ACF\Database\Migrations\History\{MigrationHistoryInterface, DatabaseMigrationHistory};
+use CloakWP\ACF\Database\Migrations\Storage\{OptionsStorage, PostMetaStorage};
 use CloakWP\ACF\Database\Migrations\Fields\Migrators\{FieldMigratorInterface, DefaultFieldMigrator, RepeaterFieldMigrator};
 use CloakWP\ACF\Database\Migrations\Results\MigrationResult;
 use CloakWP\ACF\Database\Migrations\Events\EventDispatcher;
@@ -272,6 +273,16 @@ class Migrator implements MigratorInterface
       }
 
       $result->setSuccess(false)->setMessage($e->getMessage());
+    } finally {
+      // Raw metadata writes bypass the cache. Option writes may have populated
+      // it before a rollback. Evict both after the database settles.
+      if (!$this->isDryRun) {
+        foreach ($resolvedMigration->getMigration()->getStorageLocations() as $storage) {
+          if ($storage instanceof PostMetaStorage || $storage instanceof OptionsStorage) {
+            $storage->invalidateCaches();
+          }
+        }
+      }
     }
   }
 

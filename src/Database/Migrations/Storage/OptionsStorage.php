@@ -9,6 +9,22 @@ namespace CloakWP\ACF\Database\Migrations\Storage;
  */
 class OptionsStorage extends AbstractStorageLocation
 {
+  /** @var array<string, true> */
+  private array $changedOptions = [];
+
+  public function invalidateCaches(): void
+  {
+    if ($this->changedOptions === []) {
+      return;
+    }
+    foreach ($this->changedOptions as $key => $_) {
+      wp_cache_delete($key, 'options');
+    }
+    wp_cache_delete('alloptions', 'options');
+    wp_cache_delete('notoptions', 'options');
+    $this->changedOptions = [];
+  }
+
   /**
    * Constructor
    */
@@ -36,6 +52,7 @@ class OptionsStorage extends AbstractStorageLocation
     }
 
     $optionName = $this->buildFieldName($newFieldName, $isKeyRef);
+    $this->changedOptions[$optionName] = true;
     if (!update_option($optionName, $newFieldValue) && get_option($optionName) !== $newFieldValue) {
       throw new \RuntimeException("Could not write option $optionName.");
     }
@@ -52,6 +69,7 @@ class OptionsStorage extends AbstractStorageLocation
     }
 
     $optionName = $this->buildFieldName($fieldName, $isKeyRef);
+    $this->changedOptions[$optionName] = true;
     if (!delete_option($optionName) && get_option($optionName, null) !== null) {
       throw new \RuntimeException("Could not delete option $optionName.");
     }
