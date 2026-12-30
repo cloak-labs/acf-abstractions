@@ -14,13 +14,6 @@
   },
   "repositories": [
     {
-      "type": "path",
-      "url": "../extended-acf",
-      "options": {
-        "symlink": true
-      }
-    },
-    {
       "type": "vcs",
       "url": "https://github.com/kaelansmith/extended-acf"
     }

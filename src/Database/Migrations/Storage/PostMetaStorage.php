@@ -73,6 +73,89 @@ class PostMetaStorage extends AbstractStorageLocation
   }
 
   /**
+   * Migrate each row with its own value. ACF reference rows distinguish fields
+   * that share a name across different field groups.
+   *
+   * @return array{key:int,value:int}
+   */
+  public function migrateRows(
+    string $oldName,
+    string $newName,
+    string $oldKey,
+    string $newKey,
+    ?callable $transform,
+  ): array {
+    global $wpdb;
+    $table = $this->getTable();
+    $old = $this->buildFieldName($oldName);
+    $new = $this->buildFieldName($newName);
+    $counts = ['key' => 0, 'value' => 0];
+    $cursor = 0;
+    $lock = $this->isDryRun() ? '' : ' FOR UPDATE';
+
+    do {
+      $rows = $wpdb->get_results($wpdb->prepare(
+        "SELECT {$this->primaryKeyColumn} AS row_id, {$this->parentIdColumn} AS owner_id,
+                meta_key, meta_value FROM $table WHERE meta_key IN (%s, %s)
+         AND {$this->primaryKeyColumn} > %d ORDER BY {$this->primaryKeyColumn} LIMIT 250$lock",
+        $old, "_$old", $cursor
+      ));
+      if ($wpdb->last_error !== '' || !is_array($rows)) {
+        throw new \RuntimeException("Cannot read metadata for $old.");
+      }
+      // Examine the entire batch before writing either half of an ACF pair.
+      $updates = [];
+      foreach ($rows as $row) {
+        $cursor = (int) $row->row_id;
+        $reference = $row->meta_key === "_$old";
+        if ($reference && $row->meta_value !== $oldKey) {
+          continue;
+        }
+        if (!$reference) {
+          $keys = $wpdb->get_col($wpdb->prepare(
+            "SELECT meta_value FROM $table WHERE {$this->parentIdColumn} = %d AND meta_key IN (%s, %s)$lock",
+            $row->owner_id, "_$old", "_$new"
+          ));
+          if ($wpdb->last_error !== '') {
+            throw new \RuntimeException("Cannot resolve the field reference for $old.");
+          }
+          if ($keys && !in_array($oldKey, $keys, true) && !in_array($newKey, $keys, true)) {
+            continue;
+          }
+        }
+        $destination = $reference ? "_$new" : $new;
+        if ($new !== $old) {
+          $conflict = $wpdb->get_var($wpdb->prepare(
+            "SELECT {$this->primaryKeyColumn} FROM $table WHERE {$this->parentIdColumn} = %d AND meta_key = %s LIMIT 1$lock",
+            $row->owner_id, $destination
+          ));
+          if ($conflict !== null || $wpdb->last_error !== '') {
+            throw new \RuntimeException("Cannot safely rename $old to $new for record {$row->owner_id}.");
+          }
+        }
+        $value = $reference ? $newKey : $row->meta_value;
+        if (!$reference && $transform !== null) {
+          $value = maybe_serialize($transform(maybe_unserialize($value)));
+        }
+        if ($row->meta_key === $destination && $value === $row->meta_value) {
+          continue;
+        }
+        ++$counts[$reference ? 'key' : 'value'];
+        $updates[$cursor] = ['meta_key' => $destination, 'meta_value' => $value];
+      }
+      if (!$this->isDryRun()) {
+        foreach ($updates as $id => $data) {
+          if ($wpdb->update($table, $data, [$this->primaryKeyColumn => $id]) === false) {
+            throw new \RuntimeException("Cannot migrate metadata row $id.");
+          }
+        }
+      }
+    } while (count($rows) === 250);
+
+    return $counts;
+  }
+
+  /**
    * Update all occurrences of the given old field name with the new field name and value
    */
   public function update(string $oldFieldName, string $newFieldName, mixed $newFieldValue, bool $isKeyRef = false): int
@@ -107,7 +190,10 @@ class PostMetaStorage extends AbstractStorageLocation
       ['%s']
     );
 
-    return $numUpdated !== false ? $numUpdated : 0;
+    if ($numUpdated === false) {
+      throw new \RuntimeException('Unable to update field metadata.');
+    }
+    return $numUpdated;
   }
 
   /**
@@ -136,7 +222,10 @@ class PostMetaStorage extends AbstractStorageLocation
       ['%s']
     );
 
-    return $result !== false ? $result : 0;
+    if ($result === false) {
+      throw new \RuntimeException('Unable to delete field metadata.');
+    }
+    return $result;
   }
 
   /**

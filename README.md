@@ -21,13 +21,20 @@ This package is meant to be used alongside the wonderful [`vinkla/extended-acf`]
 
 ## Installation
 
-```bash
-composer require cloakwp/acf-abstractions
-```
+This branch requires PHP 8.4 and the Extended ACF fork. Add the fork to the
+root project so Composer can resolve its branch. Use the same root project
+to configure any local path overrides.
 
-## Usage
+~~~sh
+composer config repositories.extended-acf vcs https://github.com/kaelansmith/extended-acf
+composer require cloakwp/core:dev-main vinkla/extended-acf:dev-master cloakwp/acf-abstractions:dev-dev
+~~~
 
-Docs coming soon -- for now, see the source code of this package's `src` directory; it's mostly self-documenting.
+The field migration engine and WP-CLI commands live in the standalone
+`src/Database` Composer library. The existing `CloakWP\ACF\Console\CommandRegistrar`
+entry point forwards to it. Only register those commands where you need them.
+Read the [migration guide](src/Database/README.md) before upgrading a site
+with existing migration history.
 
 ## Block registration integrations
 

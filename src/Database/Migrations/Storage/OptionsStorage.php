@@ -36,7 +36,9 @@ class OptionsStorage extends AbstractStorageLocation
     }
 
     $optionName = $this->buildFieldName($newFieldName, $isKeyRef);
-    update_option($optionName, $newFieldValue);
+    if (!update_option($optionName, $newFieldValue) && get_option($optionName) !== $newFieldValue) {
+      throw new \RuntimeException("Could not write option $optionName.");
+    }
     return 1;
   }
 
@@ -50,7 +52,9 @@ class OptionsStorage extends AbstractStorageLocation
     }
 
     $optionName = $this->buildFieldName($fieldName, $isKeyRef);
-    delete_option($optionName);
+    if (!delete_option($optionName) && get_option($optionName, null) !== null) {
+      throw new \RuntimeException("Could not delete option $optionName.");
+    }
     return 1;
   }
 
