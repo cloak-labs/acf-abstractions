@@ -104,11 +104,14 @@ class BlocksStorage extends AbstractStorageLocation
 
       // Update the post if changes were made
       if ($modified && !$this->isDryRun) {
-        $wpdb->update(
+        $saved = $wpdb->update(
           $wpdb->posts,
           ['post_content' => $content],
           ['ID' => $post->ID]
         );
+        if ($saved === false) {
+          throw new \RuntimeException('Could not migrate post blocks.');
+        }
       }
     }
 

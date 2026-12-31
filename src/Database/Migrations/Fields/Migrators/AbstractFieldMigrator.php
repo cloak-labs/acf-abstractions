@@ -8,6 +8,7 @@ use CloakWP\ACF\Database\Migrations\Events\EventDispatcher;
 use CloakWP\ACF\Database\Migrations\Events\FieldChangeEvent;
 use CloakWP\ACF\Database\Migrations\Fields\FieldMapping;
 use CloakWP\ACF\Database\Migrations\MigratorInterface;
+use CloakWP\ACF\Database\Migrations\Storage\PostMetaStorage;
 use CloakWP\ACF\Database\Migrations\Storage\StorageLocationInterface;
 
 abstract class AbstractFieldMigrator implements FieldMigratorInterface
@@ -61,8 +62,32 @@ abstract class AbstractFieldMigrator implements FieldMigratorInterface
     $newName = $customNewName ?? $fieldMapping->getNewName();
     $changesMade = false;
 
+    $transformers = $this->migrator->getMigration()->getFieldValueTransformers();
+    if ($storage instanceof PostMetaStorage) {
+      $transform = $transformers[$oldName] ?? $transformers[$newName] ?? null;
+      if ($oldName === $newName && !$fieldMapping->hasKeyChanged() && !$transform) {
+        return false;
+      }
+      $counts = $storage->migrateRows(
+        $oldName, $newName, $fieldMapping->getOldKey(), $fieldMapping->getNewKey(), $transform
+      );
+      foreach ($counts as $kind => $count) {
+        if ($count === 0) {
+          continue;
+        }
+        $this->eventDispatcher->dispatch(new FieldChangeEvent(
+          $fieldMapping,
+          $kind === 'key' ? 'key' : ($oldName !== $newName ? 'name' : 'value'),
+          $kind === 'key' ? $fieldMapping->getOldKey() : $oldName,
+          $kind === 'key' ? $fieldMapping->getNewKey() : $newName,
+          $storage->getStorageType(), $count, $parentFieldKey
+        ));
+      }
+      return array_sum($counts) > 0;
+    }
+
     // Update the key reference (meta key) if keys have changed
-    if ($fieldMapping->hasKeyChanged()) {
+    if ($fieldMapping->hasKeyChanged() || $oldName !== $newName) {
       $existingKeyValue = $storage->read(
         $oldName,
         true,
@@ -98,7 +123,6 @@ abstract class AbstractFieldMigrator implements FieldMigratorInterface
     }
 
     // Update the field value if names are different or if there's a user-provided value transformer
-    $transformers = $this->migrator->getMigration()->getFieldValueTransformers();
     $hasTransformer = isset($transformers[$oldName]) || isset($transformers[$newName]);
 
     if ($oldName !== $newName || $hasTransformer) {

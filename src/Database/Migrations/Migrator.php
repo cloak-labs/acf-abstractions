@@ -6,6 +6,7 @@ namespace CloakWP\ACF\Database\Migrations;
 
 use CloakWP\ACF\Database\Migrations\Traits\RegistersFieldMigrators;
 use CloakWP\ACF\Database\Migrations\History\{MigrationHistoryInterface, DatabaseMigrationHistory};
+use CloakWP\ACF\Database\Migrations\Storage\{OptionsStorage, PostMetaStorage};
 use CloakWP\ACF\Database\Migrations\Fields\Migrators\{FieldMigratorInterface, DefaultFieldMigrator, RepeaterFieldMigrator};
 use CloakWP\ACF\Database\Migrations\Results\MigrationResult;
 use CloakWP\ACF\Database\Migrations\Events\EventDispatcher;
@@ -56,9 +57,9 @@ class Migrator implements MigratorInterface
    * Constructor
    */
   public function __construct(
-    MigrationMappingsResolverInterface $fieldsResolver = null,
-    MigrationHistoryInterface $migrationHistory = null,
-    EventDispatcher $eventDispatcher = null
+    ?MigrationMappingsResolverInterface $fieldsResolver = null,
+    ?MigrationHistoryInterface $migrationHistory = null,
+    ?EventDispatcher $eventDispatcher = null
   ) {
     $this->fieldsResolver = $fieldsResolver ?? new MigrationMappingsResolver();
     $this->migrationHistory = $migrationHistory ?? new DatabaseMigrationHistory();
@@ -159,6 +160,11 @@ class Migrator implements MigratorInterface
     $result = new MigrationResult($this->isDryRun);
 
     try {
+      if ($this->multisite) {
+        $this->runMultisiteMigration($result);
+        return $result;
+      }
+
       // Validate and process the migration
       $this->validateMigration();
       $resolvedMigration = $this->resolveMigration();
@@ -171,14 +177,8 @@ class Migrator implements MigratorInterface
       $this->eventDispatcher->clearObservers();
       $this->eventDispatcher->addObserver($result);
 
-      // Run the migration based on multisite setting
-      if ($this->multisite) {
-        $this->runMultisiteMigration($resolvedMigration, $result);
-      } else {
-        $this->runSingleSiteMigration($resolvedMigration, $result);
-      }
-
-    } catch (\Exception $e) {
+      $this->runSingleSiteMigration($resolvedMigration, $result);
+    } catch (\Throwable $e) {
       $result->setSuccess(false)->setMessage($e->getMessage());
     }
 
@@ -192,47 +192,52 @@ class Migrator implements MigratorInterface
   {
     $originalDryRun = $this->isDryRun;
     $this->setDryRun(true);
-    $result = $this->run($migration);
-    $this->setDryRun($originalDryRun);
-    return $result;
+    try {
+      return $this->run($migration);
+    } finally {
+      $this->setDryRun($originalDryRun);
+    }
   }
 
   /**
    * Run a migration for all sites in a multisite network
    */
-  private function runMultisiteMigration(ResolvedMigration $resolvedMigration, MigrationResult $result): void
+  private function runMultisiteMigration(MigrationResult $result): void
   {
     if (!is_multisite()) {
-      $result->setSuccess(false)->setMessage('This is not a multisite installation.');
-      return;
+      throw new \LogicException('Network migrations require WordPress multisite.');
     }
 
-    $sites = get_sites();
-
-    foreach ($sites as $site) {
-      switch_to_blog((int) $site->blog_id);
-
-      $siteResult = new MigrationResult($this->isDryRun);
-
-      // Clear previous observers and add only the current site result
-      $this->eventDispatcher->clearObservers();
-      $this->eventDispatcher->addObserver($siteResult);
-
+    $failures = [];
+    foreach (get_sites(['number' => 0, 'network_id' => get_current_network_id()]) as $site) {
+      $id = (int) $site->blog_id;
+      switch_to_blog($id);
       try {
-        // Use runSingleSiteMigration for each site to benefit from transaction handling
-        $this->runSingleSiteMigration($resolvedMigration, $siteResult);
-        $result->addSiteResult($site->path, $siteResult);
-      } catch (\Exception $e) {
-        $siteResult->setSuccess(false)->setMessage($e->getMessage());
-        $result->setSuccess(false)->setMessage("Failed on site {$site->path}: {$e->getMessage()}");
+        $migration = $this->migration;
+        $alreadyApplied = $this->migrationHistory->hasRun($migration->getName());
+        if ($migration instanceof RollbackMigration && !$this->migrationHistory->hasRun($migration->getOriginalName())) {
+          $alreadyApplied = true;
+        }
+        if ($alreadyApplied) {
+          $siteResult = (new MigrationResult($this->isDryRun))->setMessage('Skipped. No pending change.');
+        } else {
+          $worker = clone $this;
+          $worker->setMultisite(false);
+          $siteResult = $worker->run($migration);
+        }
+      } catch (\Throwable $e) {
+        $siteResult = (new MigrationResult($this->isDryRun))->setSuccess(false)->setMessage($e->getMessage());
+      } finally {
+        restore_current_blog();
       }
-
-      restore_current_blog();
+      $result->addSiteResult("$id $site->path", $siteResult);
+      if (!$siteResult->isSuccess()) {
+        $failures[] = "Site $id failed. " . $siteResult->getMessage();
+      }
     }
-
-    // Restore the main result as an observer after all sites are processed
-    $this->eventDispatcher->clearObservers();
-    $this->eventDispatcher->addObserver($result);
+    if ($failures !== []) {
+      $result->setSuccess(false)->setMessage(implode(' ', $failures));
+    }
   }
 
   /**
@@ -243,7 +248,12 @@ class Migrator implements MigratorInterface
     // Start transaction
     global $wpdb;
     if (!$this->isDryRun) {
-      $wpdb->query('START TRANSACTION');
+      if ($this->migrationHistory instanceof DatabaseMigrationHistory) {
+        $this->migrationHistory->prepareForWrite();
+      }
+      if ($wpdb->query('START TRANSACTION') === false) {
+        throw new \RuntimeException('Could not start the migration transaction.');
+      }
     }
 
     try {
@@ -252,15 +262,27 @@ class Migrator implements MigratorInterface
       // Update migration history
       if (!$this->isDryRun) {
         $this->updateMigrationHistory();
-        $wpdb->query('COMMIT');
+        if ($wpdb->query('COMMIT') === false) {
+          throw new \RuntimeException('Could not commit the migration.');
+        }
       }
-    } catch (\Exception $e) {
+    } catch (\Throwable $e) {
       // Rollback transaction
       if (!$this->isDryRun) {
         $wpdb->query('ROLLBACK');
       }
 
       $result->setSuccess(false)->setMessage($e->getMessage());
+    } finally {
+      // Raw metadata writes bypass the cache. Option writes may have populated
+      // it before a rollback. Evict both after the database settles.
+      if (!$this->isDryRun) {
+        foreach ($resolvedMigration->getMigration()->getStorageLocations() as $storage) {
+          if ($storage instanceof PostMetaStorage || $storage instanceof OptionsStorage) {
+            $storage->invalidateCaches();
+          }
+        }
+      }
     }
   }
 
@@ -283,21 +305,15 @@ class Migrator implements MigratorInterface
    */
   private function updateMigrationHistory(): void
   {
-    if ($this->migration instanceof RollbackMigration) {
-      // Remove the original migration from history
-      $this->migrationHistory->remove($this->migration->getOriginalName());
-
-      // Add the rollback to history to prevent running it again
-      $this->migrationHistory->add($this->migration);
-    } else {
-      // For regular migrations, check if there's a rollback record and remove it
-      $rollbackName = RollbackMigration::getRollbackName($this->migration->getName());
-      if ($this->migrationHistory->hasRun($rollbackName)) {
-        $this->migrationHistory->remove($rollbackName);
-      }
-
-      // Add the migration to history
-      $this->migrationHistory->add($this->migration);
+    $history = $this->migrationHistory;
+    $previous = $this->migration instanceof RollbackMigration
+      ? $this->migration->getOriginalName()
+      : RollbackMigration::getRollbackName($this->migration->getName());
+    if ($history->hasRun($previous) && !$history->remove($previous)) {
+      throw new \RuntimeException('Could not remove the previous history record.');
+    }
+    if (!$history->add($this->migration)) {
+      throw new \RuntimeException('Could not record migration history.');
     }
   }
 

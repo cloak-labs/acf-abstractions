@@ -11,33 +11,46 @@ use CloakWP\ACF\Database\Migrations\MigrationInterface;
  */
 class DatabaseMigrationHistory implements MigrationHistoryInterface
 {
-  /**
-   * Table name for migration history
-   */
-  private string $tableName;
-
-  /**
-   * Constructor
-   */
-  public function __construct(string $tableName = 'acf_migrations')
+  public function __construct(private readonly ?string $tableName = null)
   {
-    $this->tableName = $tableName;
-    $this->ensureTableExists();
+    if ($tableName !== null && !preg_match('/^[a-zA-Z0-9_]+$/D', $tableName)) {
+      throw new \InvalidArgumentException('Invalid migration history table.');
+    }
   }
 
-  /**
-   * Ensure the migration history table exists
-   */
-  private function ensureTableExists(): void
+  private function table(): string
   {
     global $wpdb;
+    // Resolve after switch_to_blog, including when the same migrator is reused.
+    return $this->tableName ?? $wpdb->prefix . 'acf_migrations';
+  }
 
-    $tableExists = $wpdb->get_var("SHOW TABLES LIKE '{$this->tableName}'") === $this->tableName;
+  private function exists(): bool
+  {
+    global $wpdb;
+    $table = $this->table();
+    $found = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table)));
+    if ($wpdb->last_error !== '') {
+      throw new \RuntimeException("Cannot inspect migration history for $table.");
+    }
+    if ($found === null && $this->tableName === null && $table !== 'acf_migrations') {
+      // The legacy table has no site ID. Never infer ownership or replay history.
+      $legacy = $wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like('acf_migrations')));
+      if ($legacy !== null || $wpdb->last_error !== '') {
+        throw new \RuntimeException("Review the legacy acf_migrations table and assign its rows to $table before continuing.");
+      }
+    }
+    return $found === $table;
+  }
 
-    if (!$tableExists) {
+  /** DDL must run before the data transaction. Planning never calls this. */
+  public function prepareForWrite(): void
+  {
+    global $wpdb;
+    if (!$this->exists()) {
       $charset_collate = $wpdb->get_charset_collate();
 
-      $sql = "CREATE TABLE {$this->tableName} (
+      $sql = "CREATE TABLE {$this->table()} (
           id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
           name varchar(255) NOT NULL,
           description text,
@@ -49,6 +62,9 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
 
       require_once(ABSPATH . 'wp-admin/includes/upgrade.php');
       dbDelta($sql);
+      if (!$this->exists()) {
+        throw new \RuntimeException('Could not create the migration history table.');
+      }
     }
   }
 
@@ -59,7 +75,7 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   {
     global $wpdb;
 
-    $batch = $wpdb->get_var("SELECT MAX(batch) FROM {$this->tableName}");
+    $batch = $wpdb->get_var("SELECT MAX(batch) FROM {$this->table()}");
     return (int) $batch + 1;
   }
 
@@ -69,14 +85,20 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   public function hasRun(string $migrationName): bool
   {
     global $wpdb;
+    if (!$this->exists()) {
+      return false;
+    }
 
     $count = $wpdb->get_var(
       $wpdb->prepare(
-        "SELECT COUNT(*) FROM {$this->tableName} WHERE name = %s",
+        "SELECT COUNT(*) FROM {$this->table()} WHERE name = %s",
         $migrationName
       )
     );
 
+    if ($wpdb->last_error !== '') {
+      throw new \RuntimeException('Cannot read migration history.');
+    }
     return (int) $count > 0;
   }
 
@@ -87,10 +109,11 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   {
     global $wpdb;
 
+    $this->prepareForWrite();
     $batch = $this->getNextBatchNumber();
 
     $result = $wpdb->insert(
-      $this->tableName,
+      $this->table(),
       [
         'name' => $migration->getName(),
         'description' => $migration->getDescription(),
@@ -98,7 +121,7 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
       ]
     );
 
-    return $result !== false;
+    return $result === 1;
   }
 
   /**
@@ -109,11 +132,11 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
     global $wpdb;
 
     $result = $wpdb->delete(
-      $this->tableName,
+      $this->table(),
       ['name' => $migrationName]
     );
 
-    return $result !== false;
+    return $result === 1;
   }
 
   /**
@@ -122,9 +145,12 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   public function getAll(): array
   {
     global $wpdb;
+    if (!$this->exists()) {
+      return [];
+    }
 
     $migrations = $wpdb->get_results(
-      "SELECT * FROM {$this->tableName} ORDER BY id ASC",
+      "SELECT * FROM {$this->table()} ORDER BY id ASC",
       ARRAY_A
     );
 
@@ -137,10 +163,13 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   public function getRecent(int $limit = 10): array
   {
     global $wpdb;
+    if (!$this->exists()) {
+      return [];
+    }
 
     $migrations = $wpdb->get_results(
       $wpdb->prepare(
-        "SELECT * FROM {$this->tableName} ORDER BY id DESC LIMIT %d",
+        "SELECT * FROM {$this->table()} ORDER BY id DESC LIMIT %d",
         $limit
       ),
       ARRAY_A
@@ -155,10 +184,13 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   public function getBatch(int $batch): array
   {
     global $wpdb;
+    if (!$this->exists()) {
+      return [];
+    }
 
     $migrations = $wpdb->get_results(
       $wpdb->prepare(
-        "SELECT * FROM {$this->tableName} WHERE batch = %d ORDER BY id ASC",
+        "SELECT * FROM {$this->table()} WHERE batch = %d ORDER BY id ASC",
         $batch
       ),
       ARRAY_A
@@ -173,8 +205,11 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
   public function getLastBatchNumber(): int
   {
     global $wpdb;
+    if (!$this->exists()) {
+      return 0;
+    }
 
-    $batch = $wpdb->get_var("SELECT MAX(batch) FROM {$this->tableName}");
+    $batch = $wpdb->get_var("SELECT MAX(batch) FROM {$this->table()}");
     return (int) $batch;
   }
 
@@ -186,7 +221,7 @@ class DatabaseMigrationHistory implements MigrationHistoryInterface
     global $wpdb;
 
     $result = $wpdb->delete(
-      $this->tableName,
+      $this->table(),
       ['batch' => $batch]
     );
 

@@ -15,7 +15,9 @@ final class MemoizedQueryExecutor implements QueryExecutor
 
   public function getPosts(array $args): array
   {
-    $key = md5(serialize($this->normalize($args)));
+    $site = function_exists('get_current_blog_id') ? get_current_blog_id() : 1;
+    $viewer = function_exists('get_current_user_id') ? get_current_user_id() : 0;
+    $key = serialize([$site, $viewer, $this->normalize($args)]);
 
     return $this->cache[$key] ??= $this->inner->getPosts($args);
   }

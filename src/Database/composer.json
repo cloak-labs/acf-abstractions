@@ -1,0 +1,19 @@
+{
+  "name": "cloakwp/acf-migrations",
+  "description": "Plan, run and roll back ACF field migrations in WordPress.",
+  "type": "library",
+  "license": "LGPL-3.0-only",
+  "require": {
+    "php": ">=8.4",
+    "cloakwp/core": "dev-main"
+  },
+  "suggest": {
+    "cloakwp/acf-abstractions": "Use field group builders in migration definitions.",
+    "wp-cli/wp-cli": "Register the acf migrate and rollback commands."
+  },
+  "autoload": {
+    "psr-4": {
+      "CloakWP\\ACF\\Database\\": "./"
+    }
+  }
+}
