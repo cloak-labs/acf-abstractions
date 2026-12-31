@@ -31,7 +31,7 @@ class ThemeColorPicker extends RadioButton
 
       Stylesheet::make("cloakwp_theme_color_picker_styles")
         ->hooks(["admin_enqueue_scripts"])
-        ->src(dirname(plugin_dir_url(__FILE__)) . '/css/acf-theme-color-picker.css')
+        ->src(dirname(plugin_dir_url(__FILE__), 2) . '/css/acf-theme-color-picker.css')
         ->version(\WP_ENV === "development" ? filemtime(dirname(plugin_dir_path(__FILE__), 2) . '/css/acf-theme-color-picker.css') : '0.0.1')
         ->enqueue();
 
